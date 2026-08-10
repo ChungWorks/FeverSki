@@ -45,6 +45,10 @@ import {useSession} from '#/state/session'
 import {type OnPostSuccessData} from '#/state/shell/composer'
 import {useShellLayout} from '#/state/shell/shell-layout'
 import {useUnstablePostSource} from '#/state/unstable-post-source'
+import {
+  PagerWithHeader,
+  type PagerWithHeaderChildParams,
+} from '#/view/com/pager/PagerWithHeader'
 import {Post} from '#/view/com/post/Post'
 import {ProfileCardWithFollowBtn} from '#/view/com/profile/ProfileCard'
 import {List, type ListMethods} from '#/view/com/util/List'
@@ -254,6 +258,16 @@ export function PostThread({
   const alsoLikedAnchorUri =
     anchor?.type === 'threadPost' && isRoot ? anchor.value.post.uri : undefined
   const showAlsoLikedTab = Boolean(alsoLikedAnchorUri && alsoLikedFeedEnabled)
+  const engagementTabs = useMemo<PostThreadTab[]>(
+    () => [
+      'replies',
+      'quotes',
+      'reposts',
+      'likes',
+      ...(showAlsoLikedTab ? (['also-liked'] as const) : []),
+    ],
+    [showAlsoLikedTab],
+  )
   const [deferParents, setDeferParents] = useState(true)
   const [alsoLikedCollapsed, setAlsoLikedCollapsed] = useState(
     alsoLikedCollapseByDefault,
@@ -277,25 +291,17 @@ export function PostThread({
     !thread.state.isPlaceholderData &&
     !deferParents
   const alsoLikedEnabled =
-    (engagementTabsEnabled &&
-      selectedTab === 'also-liked' &&
-      showAlsoLikedTab) ||
+    (engagementTabsEnabled && showAlsoLikedTab) ||
     (!engagementTabsEnabled && alsoLikedVisible && !alsoLikedCollapsed)
 
   const repostedBy = usePostRepostedByQuery(
-    engagementTabsEnabled && selectedTab === 'reposts'
-      ? engagementUri
-      : undefined,
+    engagementTabsEnabled ? engagementUri : undefined,
   )
   const likedBy = useLikedByQuery(
-    engagementTabsEnabled && selectedTab === 'likes'
-      ? engagementUri
-      : undefined,
+    engagementTabsEnabled ? engagementUri : undefined,
   )
   const quotes = usePostQuotesQuery(
-    engagementTabsEnabled && selectedTab === 'quotes'
-      ? engagementUri
-      : undefined,
+    engagementTabsEnabled ? engagementUri : undefined,
   )
   const alsoLiked = usePostAlsoLikedQuery(alsoLikedAnchorUri, {
     enabled: alsoLikedEnabled,
@@ -782,58 +788,60 @@ export function PostThread({
     )
   }, [deferredSlices])
 
-  const engagementRows = useMemo<PostThreadListItem[]>(() => {
-    if (selectedTab === 'reposts') {
-      if (repostedByProfiles.length > 0) {
-        return repostedByProfiles.map((profile, index) => ({
-          type: 'profile',
-          key: `repost-${profile.did}`,
-          profile,
-          first: index === 0,
-        }))
-      }
-      return [
+  const engagementRowsByTab = useMemo(() => {
+    const rows: Record<PostThreadTab, PostThreadListItem[]> = {
+      replies: [],
+      quotes: [],
+      reposts: [],
+      likes: [],
+      'also-liked': [],
+    }
+    if (repostedByProfiles.length > 0) {
+      rows.reposts = repostedByProfiles.map((profile, index) => ({
+        type: 'profile',
+        key: `repost-${profile.did}`,
+        profile,
+        first: index === 0,
+      }))
+    } else {
+      rows.reposts = [
         engagementState('reposts', repostedBy.isLoading, repostedBy.error),
       ]
     }
-    if (selectedTab === 'likes') {
-      if (likedByProfiles.length > 0) {
-        return likedByProfiles.map((like, index) => ({
-          type: 'profile',
-          key: `like-${like.actor.did}`,
-          profile: like.actor,
-          first: index === 0,
-        }))
-      }
-      return [engagementState('likes', likedBy.isLoading, likedBy.error)]
+    if (likedByProfiles.length > 0) {
+      rows.likes = likedByProfiles.map((like, index) => ({
+        type: 'profile',
+        key: `like-${like.actor.did}`,
+        profile: like.actor,
+        first: index === 0,
+      }))
+    } else {
+      rows.likes = [engagementState('likes', likedBy.isLoading, likedBy.error)]
     }
-    if (selectedTab === 'quotes') {
-      if (quotePosts.length > 0) {
-        return quotePosts.map((post, index) => ({
-          type: 'quote',
-          key: `quote-${post.uri}`,
-          post,
-          first: index === 0,
-        }))
-      }
-      return [engagementState('quotes', quotes.isLoading, quotes.error)]
+    if (quotePosts.length > 0) {
+      rows.quotes = quotePosts.map((post, index) => ({
+        type: 'quote',
+        key: `quote-${post.uri}`,
+        post,
+        first: index === 0,
+      }))
+    } else {
+      rows.quotes = [engagementState('quotes', quotes.isLoading, quotes.error)]
     }
-    if (selectedTab === 'also-liked') {
-      if (filteredAlsoLikedPosts.length > 0) {
-        return filteredAlsoLikedPosts.map((post, index) => ({
-          type: 'also-liked',
-          key: `also-liked-${post.uri}`,
-          post,
-          first: index === 0,
-        }))
-      }
-      return [
+    if (filteredAlsoLikedPosts.length > 0) {
+      rows['also-liked'] = filteredAlsoLikedPosts.map((post, index) => ({
+        type: 'also-liked',
+        key: `also-liked-${post.uri}`,
+        post,
+        first: index === 0,
+      }))
+    } else {
+      rows['also-liked'] = [
         engagementState('also-liked', alsoLiked.isLoading, alsoLiked.error),
       ]
     }
-    return []
+    return rows
   }, [
-    selectedTab,
     repostedByProfiles,
     repostedBy.isLoading,
     repostedBy.error,
@@ -848,17 +856,19 @@ export function PostThread({
     alsoLiked.error,
   ])
 
+  const engagementRows = engagementRowsByTab[selectedTab]
+  const threadAnchorIndex = deferredSlices.findIndex(
+    item => 'depth' in item && item.depth === 0,
+  )
+
   const listItems = useMemo<PostThreadListItem[]>(() => {
     if (!engagementTabsEnabled) {
       return deferredSlices.map(item => ({type: 'thread', key: item.key, item}))
     }
-    const anchorIndex = deferredSlices.findIndex(
-      item => 'depth' in item && item.depth === 0,
-    )
     const visibleThreadItems =
-      selectedTab === 'replies' || anchorIndex < 0
+      selectedTab === 'replies' || threadAnchorIndex < 0
         ? deferredSlices
-        : deferredSlices.slice(0, anchorIndex + 1)
+        : deferredSlices.slice(0, threadAnchorIndex + 1)
     const result: PostThreadListItem[] = []
 
     for (const item of visibleThreadItems) {
@@ -881,11 +891,31 @@ export function PostThread({
     engagementTabsEnabled,
     engagementUri,
     selectedTab,
+    threadAnchorIndex,
     thread.state.view,
     uri,
   ])
 
   const stickyTabIndex = listItems.findIndex(item => item.type === 'tabs')
+  const pagerHeaderItems =
+    threadAnchorIndex < 0
+      ? deferredSlices
+      : deferredSlices.slice(0, threadAnchorIndex + 1)
+  const pagerPageItemsByTab = useMemo(() => {
+    const replies =
+      threadAnchorIndex < 0
+        ? []
+        : deferredSlices
+            .slice(threadAnchorIndex + 1)
+            .map(item => ({type: 'thread', key: item.key, item}) as const)
+    return {
+      replies,
+      quotes: engagementRowsByTab.quotes,
+      reposts: engagementRowsByTab.reposts,
+      likes: engagementRowsByTab.likes,
+      'also-liked': engagementRowsByTab['also-liked'],
+    } satisfies Record<PostThreadTab, PostThreadListItem[]>
+  }, [deferredSlices, engagementRowsByTab, threadAnchorIndex])
 
   const renderThreadItem = useCallback(
     ({item, index}: {item: ReaderItem; index: number}) => {
@@ -1058,15 +1088,18 @@ export function PostThread({
     ],
   )
 
-  const renderItem = useCallback(
-    ({item, index}: {item: PostThreadListItem; index: number}) => {
+  const renderItemForTab = useCallback(
+    (
+      tab: PostThreadTab,
+      {item, index}: {item: PostThreadListItem; index: number},
+    ) => {
       if (item.type === 'thread') {
         return renderThreadItem({item: item.item, index})
       }
       if (item.type === 'tabs') {
         return (
           <PostThreadTabs
-            selected={selectedTab}
+            selected={tab}
             onSelect={onSelectTab}
             showAlsoLiked={showAlsoLikedTab}
           />
@@ -1096,19 +1129,18 @@ export function PostThread({
         <EngagementStateRow
           state={item.state}
           message={item.message}
-          profiles={selectedTab === 'reposts' || selectedTab === 'likes'}
+          profiles={tab === 'reposts' || tab === 'likes'}
           onRetry={() => {
-            if (selectedTab === 'reposts') void repostedBy.refetch()
-            if (selectedTab === 'likes') void likedBy.refetch()
-            if (selectedTab === 'quotes') void quotes.refetch()
-            if (selectedTab === 'also-liked') void alsoLiked.refetch()
+            if (tab === 'reposts') void repostedBy.refetch()
+            if (tab === 'likes') void likedBy.refetch()
+            if (tab === 'quotes') void quotes.refetch()
+            if (tab === 'also-liked') void alsoLiked.refetch()
           }}
         />
       )
     },
     [
       renderThreadItem,
-      selectedTab,
       onSelectTab,
       showAlsoLikedTab,
       engagementUri,
@@ -1135,34 +1167,68 @@ export function PostThread({
   const toggleAlsoLikedCollapsed = useCallback(() => {
     setAlsoLikedCollapsed(current => !current)
   }, [])
-  let footerIsFetching = false
-  let footerHasNextPage = false
-  let footerError: string | undefined
-  let footerRetry: (() => Promise<unknown>) | undefined
-  if (selectedTab === 'reposts') {
-    footerIsFetching = repostedBy.isFetchingNextPage
-    footerHasNextPage = Boolean(repostedBy.hasNextPage)
-    footerError = repostedByProfiles.length
-      ? cleanError(repostedBy.error)
-      : undefined
-    footerRetry = repostedBy.fetchNextPage
-  } else if (selectedTab === 'likes') {
-    footerIsFetching = likedBy.isFetchingNextPage
-    footerHasNextPage = Boolean(likedBy.hasNextPage)
-    footerError = likedByProfiles.length ? cleanError(likedBy.error) : undefined
-    footerRetry = likedBy.fetchNextPage
-  } else if (selectedTab === 'quotes') {
-    footerIsFetching = quotes.isFetchingNextPage
-    footerHasNextPage = Boolean(quotes.hasNextPage)
-    footerError = quotePosts.length ? cleanError(quotes.error) : undefined
-    footerRetry = quotes.fetchNextPage
-  } else if (selectedTab === 'also-liked') {
-    footerIsFetching = alsoLiked.isFetchingNextPage
-    footerHasNextPage = Boolean(alsoLiked.hasNextPage)
-    footerError = filteredAlsoLikedPosts.length
-      ? cleanError(alsoLiked.error)
-      : undefined
-    footerRetry = alsoLiked.fetchNextPage
+  const getFooterState = (tab: PostThreadTab) => {
+    if (tab === 'reposts') {
+      return {
+        isFetching: repostedBy.isFetchingNextPage,
+        hasNextPage: Boolean(repostedBy.hasNextPage),
+        error: repostedByProfiles.length
+          ? cleanError(repostedBy.error)
+          : undefined,
+        retry: repostedBy.fetchNextPage,
+      }
+    }
+    if (tab === 'likes') {
+      return {
+        isFetching: likedBy.isFetchingNextPage,
+        hasNextPage: Boolean(likedBy.hasNextPage),
+        error: likedByProfiles.length ? cleanError(likedBy.error) : undefined,
+        retry: likedBy.fetchNextPage,
+      }
+    }
+    if (tab === 'quotes') {
+      return {
+        isFetching: quotes.isFetchingNextPage,
+        hasNextPage: Boolean(quotes.hasNextPage),
+        error: quotePosts.length ? cleanError(quotes.error) : undefined,
+        retry: quotes.fetchNextPage,
+      }
+    }
+    if (tab === 'also-liked') {
+      return {
+        isFetching: alsoLiked.isFetchingNextPage,
+        hasNextPage: Boolean(alsoLiked.hasNextPage),
+        error: filteredAlsoLikedPosts.length
+          ? cleanError(alsoLiked.error)
+          : undefined,
+        retry: alsoLiked.fetchNextPage,
+      }
+    }
+    return {
+      isFetching: false,
+      hasNextPage: false,
+      error: undefined,
+      retry: undefined,
+    }
+  }
+  const renderTabFooter = (tab: PostThreadTab) => {
+    if (tab === 'replies') {
+      return <View style={[a.w_full, {height: threadFooterSpacerHeight}]} />
+    }
+    const footer = getFooterState(tab)
+    return (
+      <View>
+        {(footer.isFetching || footer.hasNextPage || footer.error) && (
+          <ListFooter
+            isFetchingNextPage={footer.isFetching}
+            hasNextPage={footer.hasNextPage}
+            error={footer.error}
+            onRetry={footer.retry}
+          />
+        )}
+        <View style={{height: threadFooterSpacerHeight}} />
+      </View>
+    )
   }
 
   useEffect(() => {
@@ -1213,11 +1279,99 @@ export function PostThread({
             void thread.actions.refetch()
           }}
         />
+      ) : IS_NATIVE &&
+        engagementTabsEnabled &&
+        thread.state.view !== 'reader' ? (
+        <PagerWithHeader
+          items={engagementTabs}
+          isHeaderReady={threadAnchorIndex >= 0}
+          initialPage={engagementTabs.indexOf(selectedTab)}
+          forwardHeaderVerticalGestures
+          onPageSelected={index => {
+            const tab = engagementTabs[index]
+            if (tab) setSelectedTab(tab)
+          }}
+          renderHeader={() => (
+            <View>
+              {pagerHeaderItems.map((item, index) => (
+                <View key={item.key}>{renderThreadItem({item, index})}</View>
+              ))}
+            </View>
+          )}
+          renderTabBar={props => {
+            const tab = engagementTabs[props.selectedPage] ?? 'replies'
+            return (
+              <PostThreadTabs
+                selected={tab}
+                showAlsoLiked={showAlsoLikedTab}
+                dragProgress={props.dragProgress}
+                onSelect={nextTab => {
+                  const index = engagementTabs.indexOf(nextTab)
+                  if (index >= 0) props.onSelect?.(index)
+                }}
+              />
+            )
+          }}>
+          {engagementTabs.map(
+            tab =>
+              ({
+                headerHeight,
+                scrollElRef,
+                isFocused,
+              }: PagerWithHeaderChildParams) => (
+                <List
+                  ref={
+                    scrollElRef as React.MutableRefObject<ListMethods | null>
+                  }
+                  data={pagerPageItemsByTab[tab]}
+                  renderItem={args => renderItemForTab(tab, args)}
+                  keyExtractor={keyExtractor}
+                  contentContainerStyle={{paddingTop: headerHeight}}
+                  onContentSizeChange={
+                    isFocused ? onContentSizeChangeNativeOnly : undefined
+                  }
+                  onStartReached={isFocused ? onStartReached : undefined}
+                  onEndReached={isFocused ? onEndReached : undefined}
+                  onEndReachedThreshold={2}
+                  onStartReachedThreshold={1}
+                  onItemSeen={(item: PostThreadListItem) => {
+                    if (item.type === 'thread') {
+                      if (
+                        item.item.type === 'threadPost' &&
+                        item.item.depth !== 0
+                      ) {
+                        trackThreadItemView(item.item.value.post)
+                      } else if (item.item.type === 'readerSegment') {
+                        trackThreadItemView(item.item.item.value.post)
+                      }
+                    } else if (
+                      item.type === 'quote' ||
+                      item.type === 'also-liked'
+                    ) {
+                      trackThreadItemView(item.post)
+                    }
+                  }}
+                  maintainVisibleContentPosition={
+                    tab === 'replies' && !disableIosVisiblePositionMaintenance
+                      ? {minIndexForVisible: 0}
+                      : undefined
+                  }
+                  desktopFixedHeight
+                  sideBorders={false}
+                  ListFooterComponent={renderTabFooter(tab)}
+                  initialNumToRender={initialNumToRender}
+                  windowSize={thread.state.isPlaceholderData ? 1 : 7}
+                  maxToRenderPerBatch={5}
+                  updateCellsBatchingPeriod={100}
+                />
+              ),
+          )}
+        </PagerWithHeader>
       ) : (
         <List
           ref={listRef}
           data={listItems}
-          renderItem={renderItem}
+          renderItem={args => renderItemForTab(selectedTab, args)}
           keyExtractor={keyExtractor}
           stickyHeaderIndices={
             stickyTabIndex >= 0 ? [stickyTabIndex] : undefined
@@ -1286,19 +1440,9 @@ export function PostThread({
                 isTombstoneView={isTombstoneView}
               />
             ) : selectedTab === 'replies' ? (
-              <View style={[a.w_full, {height: threadFooterSpacerHeight}]} />
+              renderTabFooter(selectedTab)
             ) : (
-              <View>
-                {(footerIsFetching || footerHasNextPage || footerError) && (
-                  <ListFooter
-                    isFetchingNextPage={footerIsFetching}
-                    hasNextPage={footerHasNextPage}
-                    error={footerError}
-                    onRetry={footerRetry}
-                  />
-                )}
-                <View style={{height: threadFooterSpacerHeight}} />
-              </View>
+              renderTabFooter(selectedTab)
             )
           }
           initialNumToRender={initialNumToRender}

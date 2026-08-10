@@ -10,7 +10,9 @@ import Animated, {
   type AnimatedRef,
   scrollTo,
   type SharedValue,
+  useAnimatedReaction,
   useAnimatedRef,
+  useAnimatedScrollHandler,
   useAnimatedStyle,
   useSharedValue,
 } from 'react-native-reanimated'
@@ -27,6 +29,8 @@ import {IS_IOS} from '#/env'
 import {type ListMethods} from '../util/List'
 import {PagerHeaderProvider} from './PagerHeaderContext'
 import {TabBar} from './TabBar'
+
+type PagerScrollRef = AnimatedRef<any>
 
 export interface PagerWithHeaderChildParams {
   headerHeight: number
@@ -51,6 +55,8 @@ export interface PagerWithHeaderProps {
   onPageSelected?: (index: number) => void
   onCurrentPageSelected?: (index: number) => void
   allowHeaderOverScroll?: boolean
+  renderTabBar?: (props: RenderTabBarFnProps) => JSX.Element
+  forwardHeaderVerticalGestures?: boolean
 }
 export function PagerWithHeader({
   ref,
@@ -63,11 +69,14 @@ export function PagerWithHeader({
   onPageSelected,
   onCurrentPageSelected,
   allowHeaderOverScroll,
+  renderTabBar: renderCustomTabBar,
+  forwardHeaderVerticalGestures,
 }: PagerWithHeaderProps) {
   const [currentPage, setCurrentPage] = useState(0)
   const [tabBarHeight, setTabBarHeight] = useState(0)
   const [headerOnlyHeight, setHeaderOnlyHeight] = useState(0)
   const scrollY = useSharedValue(0)
+  const scrollRefs = useSharedValue<Array<PagerScrollRef | null>>([])
   const headerHeight = headerOnlyHeight + tabBarHeight
 
   // capture the header bar sizing
@@ -104,6 +113,9 @@ export function PagerWithHeader({
             allowHeaderOverScroll={allowHeaderOverScroll}
             dragProgress={props.dragProgress}
             dragState={props.dragState}
+            renderCustomTabBar={renderCustomTabBar}
+            forwardHeaderVerticalGestures={forwardHeaderVerticalGestures}
+            scrollRefs={scrollRefs}
           />
         </PagerHeaderProvider>
       )
@@ -120,12 +132,14 @@ export function PagerWithHeader({
       scrollY,
       testID,
       allowHeaderOverScroll,
+      renderCustomTabBar,
+      forwardHeaderVerticalGestures,
+      scrollRefs,
     ],
   )
 
-  const scrollRefs = useSharedValue<Array<AnimatedRef<any> | null>>([])
   const registerRef = useCallback(
-    (scrollRef: AnimatedRef<any> | null, atIndex: number) => {
+    (scrollRef: PagerScrollRef | null, atIndex: number) => {
       scrollRefs.modify(refs => {
         'worklet'
         refs[atIndex] = scrollRef
@@ -231,6 +245,9 @@ let PagerTabBar = ({
   allowHeaderOverScroll,
   dragProgress,
   dragState,
+  renderCustomTabBar,
+  forwardHeaderVerticalGestures,
+  scrollRefs,
 }: {
   currentPage: number
   headerOnlyHeight: number
@@ -250,6 +267,9 @@ let PagerTabBar = ({
   allowHeaderOverScroll?: boolean
   dragProgress: SharedValue<number>
   dragState: SharedValue<'idle' | 'dragging' | 'settling'>
+  renderCustomTabBar?: (props: RenderTabBarFnProps) => JSX.Element
+  forwardHeaderVerticalGestures?: boolean
+  scrollRefs: SharedValue<Array<AnimatedRef<any> | null>>
 }): React.ReactNode => {
   const t = useTheme()
   const [minimumHeaderHeight, setMinimumHeaderHeight] = useState(0)
@@ -291,7 +311,18 @@ let PagerTabBar = ({
             fallbackHeaderOnlyHeight.current = e.nativeEvent.layout.height
           }
         }}>
-        {renderHeader?.({setMinimumHeight: setMinimumHeaderHeight})}
+        {forwardHeaderVerticalGestures ? (
+          <HeaderVerticalScrollGesture
+            currentPage={currentPage}
+            headerHeight={headerOnlyHeight}
+            onHeaderHeightChange={onHeaderOnlyLayout}
+            scrollRefs={scrollRefs}
+            scrollY={scrollY}>
+            {renderHeader?.({setMinimumHeight: setMinimumHeaderHeight})}
+          </HeaderVerticalScrollGesture>
+        ) : (
+          renderHeader?.({setMinimumHeight: setMinimumHeaderHeight})
+        )}
         {
           // It wouldn't be enough to place `onLayout` on the parent node because
           // this would risk measuring before `isHeaderReady` has turned `true`.
@@ -327,15 +358,24 @@ let PagerTabBar = ({
           opacity: isHeaderReady ? 1 : 0,
           pointerEvents: isHeaderReady ? 'auto' : 'none',
         }}>
-        <TabBar
-          testID={testID}
-          items={items}
-          selectedPage={currentPage}
-          onSelect={onSelect}
-          onPressSelected={onCurrentPageSelected}
-          dragProgress={dragProgress}
-          dragState={dragState}
-        />
+        {renderCustomTabBar ? (
+          renderCustomTabBar({
+            selectedPage: currentPage,
+            onSelect,
+            dragProgress,
+            dragState,
+          })
+        ) : (
+          <TabBar
+            testID={testID}
+            items={items}
+            selectedPage={currentPage}
+            onSelect={onSelect}
+            onPressSelected={onCurrentPageSelected}
+            dragProgress={dragProgress}
+            dragState={dragState}
+          />
+        )}
       </View>
     </Animated.View>
   )
@@ -355,11 +395,11 @@ function PagerItem({
   index: number
   isFocused: boolean
   isReady: boolean
-  registerRef: (scrollRef: AnimatedRef<any> | null, atIndex: number) => void
+  registerRef: (scrollRef: PagerScrollRef | null, atIndex: number) => void
   onScrollWorklet: (e: NativeScrollEvent) => void
   renderTab: ((props: PagerWithHeaderChildParams) => JSX.Element) | null
 }) {
-  const scrollElRef = useAnimatedRef()
+  const scrollElRef = useAnimatedRef<ListMethods | ScrollView>()
 
   useEffect(() => {
     registerRef(scrollElRef, index)
@@ -377,11 +417,77 @@ function PagerItem({
       {renderTab({
         headerHeight,
         isFocused,
-        scrollElRef: scrollElRef as React.MutableRefObject<
-          ListMethods | ScrollView | null
-        >,
+        scrollElRef: scrollElRef,
       })}
     </ScrollProvider>
+  )
+}
+
+function HeaderVerticalScrollGesture({
+  children,
+  currentPage,
+  headerHeight,
+  onHeaderHeightChange,
+  scrollRefs,
+  scrollY,
+}: {
+  children: React.ReactNode
+  currentPage: number
+  headerHeight: number
+  onHeaderHeightChange: (height: number) => void
+  scrollRefs: SharedValue<Array<AnimatedRef<any> | null>>
+  scrollY: SharedValue<number>
+}) {
+  const headerScrollRef = useAnimatedRef<ScrollView>()
+  const headerScrollY = useSharedValue(0)
+
+  const counterScrollStyle = useAnimatedStyle(() => ({
+    transform: [{translateY: headerScrollY.get()}],
+  }))
+
+  const onHeaderScroll = useAnimatedScrollHandler(
+    event => {
+      const nextScrollY = Math.max(0, event.contentOffset.y)
+      headerScrollY.set(nextScrollY)
+      scrollY.set(nextScrollY)
+
+      const activeScrollRef = scrollRefs.get()[currentPage]
+      if (activeScrollRef) {
+        scrollTo(activeScrollRef, 0, nextScrollY, false)
+      }
+    },
+    [currentPage],
+  )
+
+  useAnimatedReaction(
+    () => Math.max(0, scrollY.get()),
+    nextScrollY => {
+      if (Math.abs(headerScrollY.get() - nextScrollY) > 0.5) {
+        headerScrollY.set(nextScrollY)
+        scrollTo(headerScrollRef, 0, nextScrollY, false)
+      }
+    },
+  )
+
+  if (headerHeight <= 0) return children
+
+  return (
+    <Animated.ScrollView
+      ref={headerScrollRef}
+      style={{height: headerHeight}}
+      showsVerticalScrollIndicator={false}
+      nestedScrollEnabled
+      scrollEventThrottle={1}
+      onScroll={onHeaderScroll}>
+      <Animated.View
+        style={counterScrollStyle}
+        onLayout={event => {
+          onHeaderHeightChange(event.nativeEvent.layout.height)
+        }}>
+        {children}
+      </Animated.View>
+      <View style={{height: 100_000}} />
+    </Animated.ScrollView>
   )
 }
 
