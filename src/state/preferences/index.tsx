@@ -47,6 +47,7 @@ import {Provider as OpenRouterProvider} from './openrouter'
 import {Provider as PdsLabelProvider} from './pds-label'
 import {Provider as PlcDirectoryProvider} from './plc-directory'
 import {Provider as PostNameReplacementProvider} from './post-name-replacement.tsx'
+import {Provider as PostThreadEngagementTabsProvider} from './post-thread-engagement-tabs'
 import {Provider as RepostCarouselProvider} from './repost-carousel-enabled'
 import {Provider as SettingsSyncProvider} from './settings-sync'
 import {Provider as ShowAvatarFollowButtonProvider} from './show-avatar-follow-button'
@@ -131,6 +132,10 @@ export {
   useSetPlcDirectory,
 } from './plc-directory'
 export {
+  usePostThreadEngagementTabs,
+  useSetPostThreadEngagementTabs,
+} from './post-thread-engagement-tabs'
+export {
   useSetSettingsSyncEnabled,
   useSettingsSyncEnabled,
 } from './settings-sync'
@@ -155,7 +160,8 @@ export {
 
 export function Provider({children}: PropsWithChildren<{}>) {
   return (
-    <SettingsSyncProvider>
+    <PostThreadEngagementTabsProvider>
+      <SettingsSyncProvider>
       <LanguagesProvider>
         <AltTextRequiredProvider>
           <AutoLikeOnRepostProvider>
@@ -289,6 +295,7 @@ export function Provider({children}: PropsWithChildren<{}>) {
           </AutoLikeOnRepostProvider>
         </AltTextRequiredProvider>
       </LanguagesProvider>
-    </SettingsSyncProvider>
+      </SettingsSyncProvider>
+    </PostThreadEngagementTabsProvider>
   )
 }

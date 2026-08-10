@@ -8,7 +8,12 @@ import {
 } from 'react'
 import {useWindowDimensions, View} from 'react-native'
 import Animated, {FadeIn, useAnimatedStyle} from 'react-native-reanimated'
-import {moderatePost} from '@atproto/api'
+import {
+  type AppBskyActorDefs,
+  type AppBskyFeedDefs,
+  AppBskyFeedPost,
+  moderatePost,
+} from '@atproto/api'
 import {Trans, useLingui} from '@lingui/react/macro'
 
 import {HITSLOP_10} from '#/lib/constants'
@@ -16,19 +21,21 @@ import {useInitialNumToRender} from '#/lib/hooks/useInitialNumToRender'
 import {useNonReactiveCallback} from '#/lib/hooks/useNonReactiveCallback'
 import {useOpenComposer} from '#/lib/hooks/useOpenComposer'
 import {usePostViewTracking} from '#/lib/hooks/usePostViewTracking'
+import {cleanError} from '#/lib/strings/errors'
 import {usePostViewAuthorShadowFilter} from '#/state/cache/profile-shadow'
-import {
-  type StateContext as FeedFeedbackStateContext,
-  useFeedFeedback,
-} from '#/state/feed-feedback'
+import {useFeedFeedback} from '#/state/feed-feedback'
 import {useAlsoLikedCollapseByDefault} from '#/state/preferences/also-liked-collapse-by-default'
 import {useAlsoLikedFeedEnabled} from '#/state/preferences/also-liked-feed-enabled'
 import {useEnableSquareButtons} from '#/state/preferences/enable-square-buttons'
 import {useModerationOpts} from '#/state/preferences/moderation-opts'
+import {usePostThreadEngagementTabs} from '#/state/preferences/post-thread-engagement-tabs'
 import {
   ALSO_LIKED_PAGE_SIZE,
   usePostAlsoLikedQuery,
 } from '#/state/queries/post-also-liked'
+import {useLikedByQuery} from '#/state/queries/post-liked-by'
+import {usePostQuotesQuery} from '#/state/queries/post-quotes'
+import {usePostRepostedByQuery} from '#/state/queries/post-reposted-by'
 import {type ThreadView} from '#/state/queries/preferences/useThreadPreferences'
 import {
   PostThreadContextProvider,
@@ -38,9 +45,20 @@ import {useSession} from '#/state/session'
 import {type OnPostSuccessData} from '#/state/shell/composer'
 import {useShellLayout} from '#/state/shell/shell-layout'
 import {useUnstablePostSource} from '#/state/unstable-post-source'
+import {Post} from '#/view/com/post/Post'
+import {ProfileCardWithFollowBtn} from '#/view/com/profile/ProfileCard'
 import {List, type ListMethods} from '#/view/com/util/List'
+import {
+  PostLoadingPlaceholder,
+  ProfileCardLoadingPlaceholder,
+} from '#/view/com/util/LoadingPlaceholder'
 import {HeaderDropdown} from '#/screens/PostThread/components/HeaderDropdown'
 import {HeaderReaderToggle} from '#/screens/PostThread/components/HeaderReaderToggle'
+import {
+  type PostThreadTab,
+  PostThreadTabIndicator,
+  PostThreadTabs,
+} from '#/screens/PostThread/components/PostThreadTabs'
 import {ThreadAlsoLiked} from '#/screens/PostThread/components/ThreadAlsoLiked'
 import {ThreadComposePrompt} from '#/screens/PostThread/components/ThreadComposePrompt'
 import {ThreadError} from '#/screens/PostThread/components/ThreadError'
@@ -74,7 +92,7 @@ import {
   useTheme,
   web,
 } from '#/alf'
-import {Button} from '#/components/Button'
+import {Button, ButtonText} from '#/components/Button'
 import {ChevronTop_Stroke2_Corner0_Rounded as ChevronTopIcon} from '#/components/icons/Chevron'
 import * as Layout from '#/components/Layout'
 import {ListFooter} from '#/components/Lists'
@@ -84,9 +102,34 @@ import {IS_IOS, IS_NATIVE} from '#/env'
 
 const PARENT_CHUNK_SIZE = IS_NATIVE ? 5 : 20
 const CHILDREN_CHUNK_SIZE = 50
-const analyticsOnlyOnItemSeen: FeedFeedbackStateContext['onItemSeen'] = () => {}
-const analyticsOnlySendInteraction: FeedFeedbackStateContext['sendInteraction'] =
-  () => {}
+
+type PostThreadListItem =
+  | {type: 'thread'; key: string; item: ReaderItem}
+  | {type: 'tabs'; key: string}
+  | {
+      type: 'profile'
+      key: string
+      profile: AppBskyActorDefs.ProfileView
+      first: boolean
+    }
+  | {
+      type: 'quote'
+      key: string
+      post: AppBskyFeedDefs.PostView
+      first: boolean
+    }
+  | {
+      type: 'also-liked'
+      key: string
+      post: AppBskyFeedDefs.PostView
+      first: boolean
+    }
+  | {
+      type: 'engagement-state'
+      key: string
+      state: 'loading' | 'empty' | 'error'
+      message?: string
+    }
 
 export function PostThread({
   uri,
@@ -96,6 +139,7 @@ export function PostThread({
   initialView?: 'reader'
 }) {
   const ax = useAnalytics()
+  const t = useTheme()
   const {gtMobile} = useBreakpoints()
   const {hasSession} = useSession()
   const initialNumToRender = useInitialNumToRender()
@@ -198,8 +242,18 @@ export function PostThread({
   const canReply = !anchor?.value.post?.viewer?.replyDisabled
   const alsoLikedFeedEnabled = useAlsoLikedFeedEnabled()
   const alsoLikedCollapseByDefault = useAlsoLikedCollapseByDefault()
+  const engagementTabsEnabled = usePostThreadEngagementTabs()
+  const [selectedTab, setSelectedTab] = useState<PostThreadTab>('replies')
+  useEffect(() => {
+    // A route push can reuse this screen instance.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setSelectedTab('replies')
+  }, [uri])
+  const engagementUri =
+    anchor?.type === 'threadPost' ? anchor.value.post.uri : undefined
   const alsoLikedAnchorUri =
     anchor?.type === 'threadPost' && isRoot ? anchor.value.post.uri : undefined
+  const showAlsoLikedTab = Boolean(alsoLikedAnchorUri && alsoLikedFeedEnabled)
   const [deferParents, setDeferParents] = useState(true)
   const [alsoLikedCollapsed, setAlsoLikedCollapsed] = useState(
     alsoLikedCollapseByDefault,
@@ -212,15 +266,57 @@ export function PostThread({
   useEffect(() => {
     setMaxAlsoLikedCount(ALSO_LIKED_PAGE_SIZE)
   }, [alsoLikedAnchorUri])
+  useEffect(() => {
+    if (alsoLikedCollapsed) {
+      setMaxAlsoLikedCount(ALSO_LIKED_PAGE_SIZE)
+    }
+  }, [alsoLikedCollapsed])
   const alsoLikedVisible =
     Boolean(alsoLikedAnchorUri) &&
     alsoLikedFeedEnabled &&
     !thread.state.isPlaceholderData &&
     !deferParents
-  const alsoLikedEnabled = alsoLikedVisible && !alsoLikedCollapsed
+  const alsoLikedEnabled =
+    (engagementTabsEnabled &&
+      selectedTab === 'also-liked' &&
+      showAlsoLikedTab) ||
+    (!engagementTabsEnabled && alsoLikedVisible && !alsoLikedCollapsed)
+
+  const repostedBy = usePostRepostedByQuery(
+    engagementTabsEnabled && selectedTab === 'reposts'
+      ? engagementUri
+      : undefined,
+  )
+  const likedBy = useLikedByQuery(
+    engagementTabsEnabled && selectedTab === 'likes'
+      ? engagementUri
+      : undefined,
+  )
+  const quotes = usePostQuotesQuery(
+    engagementTabsEnabled && selectedTab === 'quotes'
+      ? engagementUri
+      : undefined,
+  )
   const alsoLiked = usePostAlsoLikedQuery(alsoLikedAnchorUri, {
     enabled: alsoLikedEnabled,
   })
+
+  const repostedByProfiles = useMemo(
+    () => repostedBy.data?.pages.flatMap(page => page.repostedBy) ?? [],
+    [repostedBy.data],
+  )
+  const likedByProfiles = useMemo(
+    () => likedBy.data?.pages.flatMap(page => page.likes) ?? [],
+    [likedBy.data],
+  )
+  const quotePosts = useMemo(() => {
+    if (!moderationOpts) return []
+    return (
+      quotes.data?.pages
+        .flatMap(page => page.posts)
+        .filter(post => AppBskyFeedPost.isRecord(post.record)) ?? []
+    )
+  }, [quotes.data, moderationOpts])
   const alsoLikedPosts = useMemo(() => {
     const seen = new Set<string>()
     return (alsoLiked.data?.pages ?? [])
@@ -255,23 +351,7 @@ export function PostThread({
   const anchorRef = useRef<View | null>(null)
   const headerRef = useRef<View | null>(null)
   const alsoLikedHeaderRef = useRef<View | null>(null)
-  const currentScrollOffsetRef = useRef(0)
-  const scrollStateRequestIdRef = useRef(0)
-  const scrollStateAnimationFrameRef = useRef<number | null>(null)
   const contentSizeAnimationFrameRef = useRef<number | null>(null)
-  const [isAlsoLikedFocused, setIsAlsoLikedFocused] = useState(false)
-
-  useEffect(() => {
-    if (!alsoLikedVisible || alsoLikedCollapsed) {
-      setIsAlsoLikedFocused(false)
-    }
-  }, [alsoLikedCollapsed, alsoLikedVisible])
-
-  useEffect(() => {
-    if (alsoLikedCollapsed) {
-      setMaxAlsoLikedCount(ALSO_LIKED_PAGE_SIZE)
-    }
-  }, [alsoLikedCollapsed])
 
   /*
    * On a cold load, parents are not prepended until the anchor post has
@@ -553,14 +633,37 @@ export function PostThread({
   }
 
   const onEndReached = () => {
-    if (thread.state.isFetching) return
-    // can be true after `prepareForParamsUpdate` is called
-    if (deferParents) return
+    if (engagementTabsEnabled && selectedTab === 'reposts') {
+      if (repostedBy.hasNextPage && !repostedBy.isFetchingNextPage) {
+        void repostedBy.fetchNextPage()
+      }
+      return
+    }
+    if (engagementTabsEnabled && selectedTab === 'likes') {
+      if (likedBy.hasNextPage && !likedBy.isFetchingNextPage) {
+        void likedBy.fetchNextPage()
+      }
+      return
+    }
+    if (engagementTabsEnabled && selectedTab === 'quotes') {
+      if (quotes.hasNextPage && !quotes.isFetchingNextPage) {
+        void quotes.fetchNextPage()
+      }
+      return
+    }
+    if (engagementTabsEnabled && selectedTab === 'also-liked') {
+      if (alsoLiked.hasNextPage && !alsoLiked.isFetchingNextPage) {
+        void alsoLiked.fetchNextPage()
+      }
+      return
+    }
+
+    if (thread.state.isFetching || deferParents) return
     if (maxChildrenCount < totalChildrenCount.current) {
       setMaxChildrenCount(prev => prev + CHILDREN_CHUNK_SIZE)
       return
     }
-    if (alsoLikedAnchorUri && alsoLikedEnabled) {
+    if (!engagementTabsEnabled && alsoLikedEnabled) {
       if (visibleAlsoLikedPosts.length < filteredAlsoLikedPosts.length) {
         setMaxAlsoLikedCount(current =>
           Math.min(
@@ -570,12 +673,7 @@ export function PostThread({
         )
         return
       }
-
-      if (
-        !alsoLiked.isLoading &&
-        !alsoLiked.isFetchingNextPage &&
-        alsoLiked.hasNextPage
-      ) {
+      if (alsoLiked.hasNextPage && !alsoLiked.isFetchingNextPage) {
         void alsoLiked.fetchNextPage()
       }
     }
@@ -679,11 +777,117 @@ export function PostThread({
   const isTombstoneView = useMemo(() => {
     if (deferredSlices.length > 1) return false
     return deferredSlices.every(
-      s => s.type === 'threadPostBlocked' || s.type === 'threadPostNotFound',
+      item =>
+        item.type === 'threadPostBlocked' || item.type === 'threadPostNotFound',
     )
   }, [deferredSlices])
 
-  const renderItem = useCallback(
+  const engagementRows = useMemo<PostThreadListItem[]>(() => {
+    if (selectedTab === 'reposts') {
+      if (repostedByProfiles.length > 0) {
+        return repostedByProfiles.map((profile, index) => ({
+          type: 'profile',
+          key: `repost-${profile.did}`,
+          profile,
+          first: index === 0,
+        }))
+      }
+      return [
+        engagementState('reposts', repostedBy.isLoading, repostedBy.error),
+      ]
+    }
+    if (selectedTab === 'likes') {
+      if (likedByProfiles.length > 0) {
+        return likedByProfiles.map((like, index) => ({
+          type: 'profile',
+          key: `like-${like.actor.did}`,
+          profile: like.actor,
+          first: index === 0,
+        }))
+      }
+      return [engagementState('likes', likedBy.isLoading, likedBy.error)]
+    }
+    if (selectedTab === 'quotes') {
+      if (quotePosts.length > 0) {
+        return quotePosts.map((post, index) => ({
+          type: 'quote',
+          key: `quote-${post.uri}`,
+          post,
+          first: index === 0,
+        }))
+      }
+      return [engagementState('quotes', quotes.isLoading, quotes.error)]
+    }
+    if (selectedTab === 'also-liked') {
+      if (filteredAlsoLikedPosts.length > 0) {
+        return filteredAlsoLikedPosts.map((post, index) => ({
+          type: 'also-liked',
+          key: `also-liked-${post.uri}`,
+          post,
+          first: index === 0,
+        }))
+      }
+      return [
+        engagementState('also-liked', alsoLiked.isLoading, alsoLiked.error),
+      ]
+    }
+    return []
+  }, [
+    selectedTab,
+    repostedByProfiles,
+    repostedBy.isLoading,
+    repostedBy.error,
+    likedByProfiles,
+    likedBy.isLoading,
+    likedBy.error,
+    quotePosts,
+    quotes.isLoading,
+    quotes.error,
+    filteredAlsoLikedPosts,
+    alsoLiked.isLoading,
+    alsoLiked.error,
+  ])
+
+  const listItems = useMemo<PostThreadListItem[]>(() => {
+    if (!engagementTabsEnabled) {
+      return deferredSlices.map(item => ({type: 'thread', key: item.key, item}))
+    }
+    const anchorIndex = deferredSlices.findIndex(
+      item => 'depth' in item && item.depth === 0,
+    )
+    const visibleThreadItems =
+      selectedTab === 'replies' || anchorIndex < 0
+        ? deferredSlices
+        : deferredSlices.slice(0, anchorIndex + 1)
+    const result: PostThreadListItem[] = []
+
+    for (const item of visibleThreadItems) {
+      result.push({type: 'thread', key: item.key, item})
+      if (
+        'depth' in item &&
+        item.depth === 0 &&
+        thread.state.view !== 'reader'
+      ) {
+        result.push({type: 'tabs', key: `tabs-${engagementUri ?? uri}`})
+        if (selectedTab !== 'replies') {
+          result.push(...engagementRows)
+        }
+      }
+    }
+    return result
+  }, [
+    deferredSlices,
+    engagementRows,
+    engagementTabsEnabled,
+    engagementUri,
+    selectedTab,
+    thread.state.view,
+    uri,
+  ])
+
+  const stickyTabIndex = listItems.findIndex(item => item.type === 'tabs')
+
+  const renderThreadItem = useCallback(
     ({item, index}: {item: ReaderItem; index: number}) => {
       if (item.type === 'threadPost') {
         if (item.depth < 0) {
@@ -704,7 +908,13 @@ export function PostThread({
              * in the list and `maintainVisibleContentPosition` can do its
              * thing.
              */
-            <View collapsable={false}>
+            <View
+              collapsable={false}
+              style={
+                engagementTabsEnabled && thread.state.view !== 'reader'
+                  ? [a.border_b, t.atoms.border_contrast_low]
+                  : undefined
+              }>
               <View
                 /*
                  * IMPORTANT: this is a load-bearing key on all platforms. We
@@ -733,6 +943,7 @@ export function PostThread({
                 threadgateRecord={thread.data.threadgate?.record ?? undefined}
                 onPostSuccess={optimisticOnPostReply}
                 postSource={anchorPostSource}
+                hideExpandedMetrics={engagementTabsEnabled}
               />
             </View>
           )
@@ -793,7 +1004,7 @@ export function PostThread({
       } else if (item.type === 'replyComposer') {
         return (
           <View>
-            {gtMobile && (
+            {gtMobile && !engagementTabsEnabled && (
               <ThreadComposePrompt onPressCompose={onReplyToAnchor} />
             )}
           </View>
@@ -823,102 +1034,144 @@ export function PostThread({
       onReplyToAnchor,
       gtMobile,
       anchorPostSource,
+      engagementTabsEnabled,
+      t.atoms.border_contrast_low,
+    ],
+  )
+
+  const onSelectTab = useCallback(
+    (tab: PostThreadTab) => {
+      if (tab === selectedTab || (tab === 'also-liked' && !showAlsoLikedTab)) {
+        return
+      }
+      if (tab !== 'replies' && thread.state.view === 'reader') {
+        setViewWrapped(lastNonReaderView.current ?? thread.state.savedView)
+      }
+      setSelectedTab(tab)
+    },
+    [
+      selectedTab,
+      showAlsoLikedTab,
+      thread.state.view,
+      thread.state.savedView,
+      setViewWrapped,
+    ],
+  )
+
+  const renderItem = useCallback(
+    ({item, index}: {item: PostThreadListItem; index: number}) => {
+      if (item.type === 'thread') {
+        return renderThreadItem({item: item.item, index})
+      }
+      if (item.type === 'tabs') {
+        return (
+          <PostThreadTabs
+            selected={selectedTab}
+            onSelect={onSelectTab}
+            showAlsoLiked={showAlsoLikedTab}
+          />
+        )
+      }
+      if (item.type === 'profile') {
+        return (
+          <ProfileCardWithFollowBtn
+            profile={item.profile}
+            noBorder={item.first}
+          />
+        )
+      }
+      if (item.type === 'quote') {
+        return (
+          <Post
+            post={item.post}
+            hideTopBorder={item.first}
+            hideQuoteEmbedUri={engagementUri}
+          />
+        )
+      }
+      if (item.type === 'also-liked') {
+        return <Post post={item.post} hideTopBorder={item.first} />
+      }
+      return (
+        <EngagementStateRow
+          state={item.state}
+          message={item.message}
+          profiles={selectedTab === 'reposts' || selectedTab === 'likes'}
+          onRetry={() => {
+            if (selectedTab === 'reposts') void repostedBy.refetch()
+            if (selectedTab === 'likes') void likedBy.refetch()
+            if (selectedTab === 'quotes') void quotes.refetch()
+            if (selectedTab === 'also-liked') void alsoLiked.refetch()
+          }}
+        />
+      )
+    },
+    [
+      renderThreadItem,
+      selectedTab,
+      onSelectTab,
+      showAlsoLikedTab,
+      engagementUri,
+      repostedBy,
+      likedBy,
+      quotes,
+      alsoLiked,
     ],
   )
 
   const defaultListFooterHeight = hasParents ? windowHeight - 200 : undefined
+  const threadFooterSpacerHeight =
+    platform({
+      web: defaultListFooterHeight,
+      default: deferParents ? windowHeight * 2 : defaultListFooterHeight,
+    }) ?? 180
   const retryAlsoLiked = useCallback(() => {
     if (alsoLikedPosts.length > 0) {
       void alsoLiked.fetchNextPage()
-    } else {
-      void alsoLiked.refetch()
+      return
     }
+    void alsoLiked.refetch()
   }, [alsoLiked, alsoLikedPosts.length])
   const toggleAlsoLikedCollapsed = useCallback(() => {
     setAlsoLikedCollapsed(current => !current)
   }, [])
-  const runAlsoLikedScrollStateUpdate = useNonReactiveCallback(
-    (requestId: number) => {
-      scrollStateAnimationFrameRef.current = null
-
-      if (
-        !alsoLikedVisible ||
-        alsoLikedCollapsed ||
-        !alsoLikedHeaderRef.current ||
-        !headerRef.current
-      ) {
-        setIsAlsoLikedFocused(false)
-        return
-      }
-
-      measureViewRect(headerRef.current, headerRect => {
-        if (requestId !== scrollStateRequestIdRef.current) return
-        if (!headerRect) {
-          setIsAlsoLikedFocused(false)
-          return
-        }
-
-        measureViewRect(alsoLikedHeaderRef.current, alsoLikedRect => {
-          if (requestId !== scrollStateRequestIdRef.current) return
-          if (!alsoLikedRect) {
-            setIsAlsoLikedFocused(false)
-            return
-          }
-
-          const headerBottom = headerRect.y + headerRect.height
-          const focused = alsoLikedRect.y <= headerBottom
-
-          setIsAlsoLikedFocused(current =>
-            current === focused ? current : focused,
-          )
-        })
-      })
-    },
-  )
-  const scheduleAlsoLikedScrollStateUpdate = useNonReactiveCallback(() => {
-    if (scrollStateAnimationFrameRef.current !== null) {
-      cancelAnimationFrame(scrollStateAnimationFrameRef.current)
-    }
-
-    const requestId = scrollStateRequestIdRef.current
-    scrollStateAnimationFrameRef.current = requestAnimationFrame(() => {
-      runAlsoLikedScrollStateUpdate(requestId)
-    })
-  })
-  const handleScrollOffsetChange = useNonReactiveCallback((offsetY: number) => {
-    currentScrollOffsetRef.current = offsetY
-    if (offsetY <= 1) {
-      scrollStateRequestIdRef.current += 1
-      setIsAlsoLikedFocused(false)
-      return
-    }
-    if (!alsoLikedVisible || alsoLikedCollapsed) {
-      return
-    }
-    scrollStateRequestIdRef.current += 1
-    scheduleAlsoLikedScrollStateUpdate()
-  })
+  let footerIsFetching = false
+  let footerHasNextPage = false
+  let footerError: string | undefined
+  let footerRetry: (() => Promise<unknown>) | undefined
+  if (selectedTab === 'reposts') {
+    footerIsFetching = repostedBy.isFetchingNextPage
+    footerHasNextPage = Boolean(repostedBy.hasNextPage)
+    footerError = repostedByProfiles.length
+      ? cleanError(repostedBy.error)
+      : undefined
+    footerRetry = repostedBy.fetchNextPage
+  } else if (selectedTab === 'likes') {
+    footerIsFetching = likedBy.isFetchingNextPage
+    footerHasNextPage = Boolean(likedBy.hasNextPage)
+    footerError = likedByProfiles.length ? cleanError(likedBy.error) : undefined
+    footerRetry = likedBy.fetchNextPage
+  } else if (selectedTab === 'quotes') {
+    footerIsFetching = quotes.isFetchingNextPage
+    footerHasNextPage = Boolean(quotes.hasNextPage)
+    footerError = quotePosts.length ? cleanError(quotes.error) : undefined
+    footerRetry = quotes.fetchNextPage
+  } else if (selectedTab === 'also-liked') {
+    footerIsFetching = alsoLiked.isFetchingNextPage
+    footerHasNextPage = Boolean(alsoLiked.hasNextPage)
+    footerError = filteredAlsoLikedPosts.length
+      ? cleanError(alsoLiked.error)
+      : undefined
+    footerRetry = alsoLiked.fetchNextPage
+  }
 
   useEffect(() => {
     return () => {
-      if (scrollStateAnimationFrameRef.current !== null) {
-        cancelAnimationFrame(scrollStateAnimationFrameRef.current)
-      }
       if (contentSizeAnimationFrameRef.current !== null) {
         cancelAnimationFrame(contentSizeAnimationFrameRef.current)
       }
     }
   }, [])
-
-  useEffect(() => {
-    scrollStateRequestIdRef.current += 1
-    scheduleAlsoLikedScrollStateUpdate()
-  }, [
-    alsoLikedCollapsed,
-    alsoLikedPosts.length,
-    alsoLikedVisible,
-    scheduleAlsoLikedScrollStateUpdate,
-  ])
 
   return (
     <PostThreadContextProvider context={thread.context}>
@@ -926,43 +1179,50 @@ export function PostThread({
         <Layout.Header.BackButton />
         <Layout.Header.Content>
           <Layout.Header.TitleText>
-            {isAlsoLikedFocused ? (
-              <Trans>Posts also liked</Trans>
-            ) : (
-              <Trans context="description">Post</Trans>
-            )}
+            <Trans context="description">Post</Trans>
           </Layout.Header.TitleText>
         </Layout.Header.Content>
-        {(hasOpThreadChain || thread.state.view === 'reader') && (
+        {(!engagementTabsEnabled || selectedTab === 'replies') &&
+          (hasOpThreadChain || thread.state.view === 'reader') && (
+            <Layout.Header.Slot>
+              <HeaderReaderToggle
+                active={thread.state.view === 'reader'}
+                onPress={onPressReaderToggle}
+              />
+            </Layout.Header.Slot>
+          )}
+        {!engagementTabsEnabled || selectedTab === 'replies' ? (
           <Layout.Header.Slot>
-            <HeaderReaderToggle
-              active={thread.state.view === 'reader'}
-              onPress={onPressReaderToggle}
+            <HeaderDropdown
+              sort={thread.state.sort}
+              setSort={setSortWrapped}
+              view={thread.state.view}
+              setView={setViewWrapped}
+              showReader={hasOpThreadChain || thread.state.view === 'reader'}
             />
           </Layout.Header.Slot>
-        )}
-        <Layout.Header.Slot>
-          <HeaderDropdown
-            sort={thread.state.sort}
-            setSort={setSortWrapped}
-            view={thread.state.view}
-            setView={setViewWrapped}
-            showReader={hasOpThreadChain || thread.state.view === 'reader'}
-          />
-        </Layout.Header.Slot>
+        ) : selectedTab === 'also-liked' ? (
+          <PostThreadTabIndicator tab={selectedTab} />
+        ) : null}
       </Layout.Header.Outer>
 
       {thread.state.error ? (
         <ThreadError
           error={thread.state.error}
-          onRetry={thread.actions.refetch}
+          onRetry={() => {
+            void thread.actions.refetch()
+          }}
         />
       ) : (
         <List
           ref={listRef}
-          data={deferredSlices}
+          data={listItems}
           renderItem={renderItem}
           keyExtractor={keyExtractor}
+          stickyHeaderIndices={
+            stickyTabIndex >= 0 ? [stickyTabIndex] : undefined
+          }
+          stickyHeaderOffset={web(52)}
           onContentSizeChange={platform({
             web: onContentSizeChangeWebOnly,
             default: onContentSizeChangeNativeOnly,
@@ -971,13 +1231,16 @@ export function PostThread({
           onEndReached={onEndReached}
           onEndReachedThreshold={2}
           onStartReachedThreshold={1}
-          onScrollOffsetChange={handleScrollOffsetChange}
-          onItemSeen={(item: ReaderItem) => {
+          onItemSeen={(item: PostThreadListItem) => {
             // Track post:view for parent posts and replies (non-anchor posts)
-            if (item.type === 'threadPost' && item.depth !== 0) {
-              trackThreadItemView(item.value.post)
-            } else if (item.type === 'readerSegment') {
-              trackThreadItemView(item.item.value.post)
+            if (item.type === 'thread') {
+              if (item.item.type === 'threadPost' && item.item.depth !== 0) {
+                trackThreadItemView(item.item.value.post)
+              } else if (item.item.type === 'readerSegment') {
+                trackThreadItemView(item.item.item.value.post)
+              }
+            } else if (item.type === 'quote' || item.type === 'also-liked') {
+              trackThreadItemView(item.post)
             }
           }}
           /**
@@ -985,6 +1248,7 @@ export function PostThread({
            * {@link https://reactnative.dev/docs/scrollview#maintainvisiblecontentposition}
            */
           maintainVisibleContentPosition={
+            (engagementTabsEnabled && selectedTab !== 'replies') ||
             disableIosVisiblePositionMaintenance
               ? undefined
               : {minIndexForVisible: 0}
@@ -992,32 +1256,50 @@ export function PostThread({
           desktopFixedHeight
           sideBorders={false}
           ListFooterComponent={
-            <ThreadAlsoLiked
-              posts={visibleAlsoLikedPosts}
-              visible={alsoLikedVisible}
-              collapsed={alsoLikedCollapsed}
-              isLoading={alsoLiked.isLoading}
-              showLoadingState={
-                !alsoLikedCollapsed &&
-                !alsoLiked.error &&
-                visibleAlsoLikedPosts.length === 0 &&
-                (!alsoLiked.isFetched ||
-                  alsoLiked.isLoading ||
-                  (alsoLiked.hasNextPage && alsoLiked.isFetchingNextPage))
-              }
-              isFetchingNextPage={alsoLiked.isFetchingNextPage}
-              error={alsoLiked.error}
-              onRetry={retryAlsoLiked}
-              headerRef={alsoLikedHeaderRef}
-              onToggleCollapsed={toggleAlsoLikedCollapsed}
-              spacerHeight={platform({
-                web: defaultListFooterHeight,
-                default: deferParents
-                  ? windowHeight * 2
-                  : defaultListFooterHeight,
-              })}
-              isTombstoneView={isTombstoneView}
-            />
+            !engagementTabsEnabled ? (
+              <ThreadAlsoLiked
+                posts={visibleAlsoLikedPosts}
+                visible={alsoLikedVisible}
+                collapsed={alsoLikedCollapsed}
+                isLoading={alsoLiked.isLoading}
+                showLoadingState={
+                  !alsoLikedCollapsed &&
+                  !alsoLiked.error &&
+                  visibleAlsoLikedPosts.length === 0 &&
+                  (!alsoLiked.isFetched ||
+                    alsoLiked.isLoading ||
+                    (alsoLiked.hasNextPage && alsoLiked.isFetchingNextPage))
+                }
+                isFetchingNextPage={alsoLiked.isFetchingNextPage}
+                error={alsoLiked.error}
+                onRetry={retryAlsoLiked}
+                headerRef={alsoLikedHeaderRef}
+                onToggleCollapsed={toggleAlsoLikedCollapsed}
+                spacerHeight={
+                  platform({
+                    web: defaultListFooterHeight,
+                    default: deferParents
+                      ? windowHeight * 2
+                      : defaultListFooterHeight,
+                  }) ?? 180
+                }
+                isTombstoneView={isTombstoneView}
+              />
+            ) : selectedTab === 'replies' ? (
+              <View style={[a.w_full, {height: threadFooterSpacerHeight}]} />
+            ) : (
+              <View>
+                {(footerIsFetching || footerHasNextPage || footerError) && (
+                  <ListFooter
+                    isFetchingNextPage={footerIsFetching}
+                    hasNextPage={footerHasNextPage}
+                    error={footerError}
+                    onRetry={footerRetry}
+                  />
+                )}
+                <View style={{height: threadFooterSpacerHeight}} />
+              </View>
+            )
           }
           initialNumToRender={initialNumToRender}
           /**
@@ -1038,16 +1320,91 @@ export function PostThread({
       )}
 
       {!gtMobile &&
+        !engagementTabsEnabled &&
         canReply &&
         hasSession &&
         thread.state.view !== 'reader' && (
           <MobileComposePrompt onPressReply={onReplyToAnchor} />
         )}
 
-      {showHideRepliesButton && (
-        <ReaderHideRepliesButton onPress={() => toggleSeam(expandedSeamUri)} />
-      )}
+      {(!engagementTabsEnabled || selectedTab === 'replies') &&
+        showHideRepliesButton && (
+          <ReaderHideRepliesButton
+            onPress={() => toggleSeam(expandedSeamUri)}
+          />
+        )}
     </PostThreadContextProvider>
+  )
+}
+
+function engagementState(
+  key: string,
+  isLoading: boolean,
+  error: unknown,
+): PostThreadListItem {
+  return {
+    type: 'engagement-state',
+    key: `engagement-state-${key}`,
+    state: isLoading ? 'loading' : error ? 'error' : 'empty',
+    message: error ? cleanError(error) : undefined,
+  }
+}
+
+function EngagementStateRow({
+  state,
+  message,
+  profiles,
+  onRetry,
+}: {
+  state: 'loading' | 'empty' | 'error'
+  message?: string
+  profiles: boolean
+  onRetry: () => void
+}) {
+  const t = useTheme()
+  const {t: l} = useLingui()
+
+  if (state === 'loading') {
+    return profiles ? (
+      <View>
+        <ProfileCardLoadingPlaceholder />
+        <ProfileCardLoadingPlaceholder />
+        <ProfileCardLoadingPlaceholder />
+      </View>
+    ) : (
+      <View>
+        <PostLoadingPlaceholder />
+        <PostLoadingPlaceholder />
+      </View>
+    )
+  }
+
+  if (state === 'empty') return null
+
+  return (
+    <View
+      style={[
+        a.align_center,
+        a.justify_center,
+        a.gap_lg,
+        a.px_lg,
+        {minHeight: 220},
+      ]}>
+      <Text style={[a.text_md, a.text_center, t.atoms.text_contrast_medium]}>
+        {message}
+      </Text>
+      {state === 'error' && (
+        <Button
+          label={l`Retry`}
+          onPress={onRetry}
+          color="secondary"
+          size="small">
+          <ButtonText>
+            <Trans>Retry</Trans>
+          </ButtonText>
+        </Button>
+      )}
+    </View>
   )
 }
 
@@ -1118,84 +1475,6 @@ function MobileComposePrompt({onPressReply}: {onPressReply: () => unknown}) {
   )
 }
 
-const keyExtractor = (item: ReaderItem) => {
+const keyExtractor = (item: PostThreadListItem) => {
   return item.key
-}
-
-type ViewRect = {
-  x: number
-  y: number
-  width: number
-  height: number
-}
-
-function measureViewRect(
-  view: View | null,
-  cb: (rect: ViewRect | null) => void,
-) {
-  const target = view as
-    | (View & {
-        measureInWindow?: (
-          callback: (
-            x: number,
-            y: number,
-            width: number,
-            height: number,
-          ) => void,
-        ) => void
-        getBoundingClientRect?: () => DOMRect
-        measure?: (
-          callback: (
-            x: number,
-            y: number,
-            width: number,
-            height: number,
-            pageX: number,
-            pageY: number,
-          ) => void,
-        ) => void
-      })
-    | null
-  if (!target) {
-    cb(null)
-    return
-  }
-
-  if (typeof target.measureInWindow === 'function') {
-    target.measureInWindow(
-      (x: number, y: number, width: number, height: number) => {
-        cb({x, y, width, height})
-      },
-    )
-    return
-  }
-
-  if (typeof target.getBoundingClientRect === 'function') {
-    const rect = target.getBoundingClientRect()
-    cb({
-      x: rect.left,
-      y: rect.top,
-      width: rect.width,
-      height: rect.height,
-    })
-    return
-  }
-
-  if (typeof target.measure === 'function') {
-    target.measure(
-      (
-        _x: number,
-        _y: number,
-        width: number,
-        height: number,
-        pageX: number,
-        pageY: number,
-      ) => {
-        cb({x: pageX, y: pageY, width, height})
-      },
-    )
-    return
-  }
-
-  cb(null)
 }

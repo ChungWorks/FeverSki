@@ -42,6 +42,8 @@ export type ListProps<ItemT = any> = Omit<
   disableFullWindowScroll?: boolean
   sideBorders?: boolean
   progressViewOffset?: number
+  /** Web-only offset for sticky rows when a page header sits above the list. */
+  stickyHeaderOffset?: number
 }
 export type ListRef = React.RefObject<FlatList_INTERNAL | null>
 
@@ -58,6 +60,7 @@ let List = forwardRef<ListMethods, ListProps>(
       headerOffset,
       style,
       progressViewOffset,
+      stickyHeaderOffset: _stickyHeaderOffset,
       automaticallyAdjustsScrollIndicatorInsets = false,
       ...props
     },

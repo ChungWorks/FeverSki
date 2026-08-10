@@ -21,6 +21,10 @@ import {
   useSetNoDiscoverFallback,
 } from '#/state/preferences/no-discover-fallback'
 import {
+  usePostThreadEngagementTabs,
+  useSetPostThreadEngagementTabs,
+} from '#/state/preferences/post-thread-engagement-tabs'
+import {
   useSetShowAvatarFollowButton,
   useShowAvatarFollowButton,
 } from '#/state/preferences/show-avatar-follow-button'
@@ -56,6 +60,9 @@ export function RunesUsabilityFeedSettingsScreen() {
 
   const hideUnreplyablePosts = useHideUnreplyablePosts()
   const setHideUnreplyablePosts = useSetHideUnreplyablePosts()
+
+  const postThreadEngagementTabs = usePostThreadEngagementTabs()
+  const setPostThreadEngagementTabs = useSetPostThreadEngagementTabs()
 
   return (
     <RunesScreenLayout titleText={l`Feeds`}>
@@ -120,6 +127,19 @@ export function RunesUsabilityFeedSettingsScreen() {
           <SettingsList.ItemIcon icon={PlusIcon} />
           <SettingsList.ItemText>
             <Trans>Show plus icon on unfollowed feed avatars</Trans>
+          </SettingsList.ItemText>
+          <Toggle.Platform />
+        </SettingsList.Item>
+      </Toggle.Item>
+      <Toggle.Item
+        name="post_thread_engagement_tabs"
+        label={l`Use engagement tabs in post threads`}
+        value={postThreadEngagementTabs}
+        onChange={value => setPostThreadEngagementTabs(value)}>
+        <SettingsList.Item>
+          <SettingsList.ItemIcon icon={ReplyIcon} />
+          <SettingsList.ItemText>
+            <Trans>Use engagement tabs in post threads</Trans>
           </SettingsList.ItemText>
           <Toggle.Platform />
         </SettingsList.Item>

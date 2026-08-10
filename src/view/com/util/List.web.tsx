@@ -62,6 +62,8 @@ export type ListProps<ItemT = any> = Omit<
    * @deprecated Should be using Layout components
    */
   sideBorders?: boolean
+  /** Offset sticky rows below an external page header. */
+  stickyHeaderOffset?: number
 }
 export type ListRef = React.RefObject<ListMethods | null>
 
@@ -93,6 +95,8 @@ function ListImpl<ItemT>(
     onItemSeen,
     renderItem,
     extraData,
+    stickyHeaderIndices,
+    stickyHeaderOffset = 0,
     style,
     ...props
   }: ListProps<ItemT>,
@@ -443,6 +447,8 @@ function ListImpl<ItemT>(
                     extraData={extraData}
                     onItemSeen={onItemSeen}
                     registerRowNode={registerRowNode}
+                    sticky={stickyHeaderIndices?.includes(index) ?? false}
+                    stickyHeaderOffset={stickyHeaderOffset}
                   />
                 )
               })}
@@ -522,6 +528,8 @@ let Row = function RowImpl<ItemT>({
   extraData: _unused,
   onItemSeen,
   registerRowNode,
+  sticky,
+  stickyHeaderOffset,
 }: {
   item: ItemT
   index: number
@@ -532,6 +540,8 @@ let Row = function RowImpl<ItemT>({
   extraData: unknown
   onItemSeen: ((item: ItemT) => void) | undefined
   registerRowNode: (index: number, node: HTMLElement | null) => void
+  sticky: boolean
+  stickyHeaderOffset: number
 }): React.ReactNode {
   const rowRef = useRef(null)
   const intersectionTimeout = useRef<ReturnType<typeof setTimeout> | undefined>(
@@ -596,7 +606,17 @@ let Row = function RowImpl<ItemT>({
   }
 
   return (
-    <View ref={rowRef}>
+    <View
+      ref={rowRef}
+      style={
+        sticky
+          ? web({
+              position: 'sticky',
+              top: stickyHeaderOffset,
+              zIndex: 10,
+            })
+          : undefined
+      }>
       {renderItem({
         item,
         index,
@@ -615,6 +635,8 @@ Row = memo(Row) as <ItemT>(props: {
   extraData: unknown
   onItemSeen: ((item: ItemT) => void) | undefined
   registerRowNode: (index: number, node: HTMLElement | null) => void
+  sticky: boolean
+  stickyHeaderOffset: number
 }) => React.ReactNode
 
 let Visibility = ({

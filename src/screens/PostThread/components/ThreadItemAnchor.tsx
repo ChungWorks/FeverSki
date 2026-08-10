@@ -99,6 +99,7 @@ export function ThreadItemAnchor({
   onPostSuccess,
   threadgateRecord,
   postSource,
+  hideExpandedMetrics = false,
 }: {
   item: Extract<ThreadItem, {type: 'threadPost'}>
   /**
@@ -109,6 +110,7 @@ export function ThreadItemAnchor({
   onPostSuccess?: (data: OnPostSuccessData) => void
   threadgateRecord?: AppBskyFeedThreadgate.Record
   postSource?: PostSource
+  hideExpandedMetrics?: boolean
 }) {
   const postShadow = usePostShadow(item.value.post)
   const threadRootUri = item.value.post.record.reply?.root?.uri || item.uri
@@ -128,6 +130,7 @@ export function ThreadItemAnchor({
         onPostSuccess={onPostSuccess}
         threadgateRecord={threadgateRecord}
         postSource={postSource}
+        hideExpandedMetrics={hideExpandedMetrics}
       />
     </ReportDialogMetadataContext.Provider>
   )
@@ -223,6 +226,7 @@ const ThreadItemAnchorInner = memo(function ThreadItemAnchorInner({
   onPostSuccess,
   threadgateRecord,
   postSource,
+  hideExpandedMetrics,
 }: {
   item: Extract<ThreadItem, {type: 'threadPost'}>
   isRoot: boolean
@@ -231,6 +235,7 @@ const ThreadItemAnchorInner = memo(function ThreadItemAnchorInner({
   onPostSuccess?: (data: OnPostSuccessData) => void
   threadgateRecord?: AppBskyFeedThreadgate.Record
   postSource?: PostSource
+  hideExpandedMetrics: boolean
 }) {
   const inReader = !!readerSeam
   const t = useTheme()
@@ -565,23 +570,23 @@ const ThreadItemAnchorInner = memo(function ThreadItemAnchorInner({
                     isThreadAuthor={isThreadAuthor}
                     compactPosts={isCompactPosts}
                   />
-                  {shouldShowThreadExpandedMetric(
+                  {!hideExpandedMetrics &&
+                  (shouldShowThreadExpandedMetric(
                     repostsMetricsDisplay,
                     post.repostCount,
                   ) ||
-                  shouldShowThreadExpandedMetric(
-                    likesMetricsDisplay,
-                    post.likeCount,
-                  ) ||
-                  shouldShowThreadExpandedMetric(
-                    quotesMetricsDisplay,
-                    post.quoteCount,
-                  ) ||
-                  shouldShowThreadExpandedMetric(
-                    savesMetricsDisplay,
-                    post.bookmarkCount,
-                  ) ? (
-                    // Show this section unless we're *sure* it has no engagement.
+                    shouldShowThreadExpandedMetric(
+                      likesMetricsDisplay,
+                      post.likeCount,
+                    ) ||
+                    shouldShowThreadExpandedMetric(
+                      quotesMetricsDisplay,
+                      post.quoteCount,
+                    ) ||
+                    shouldShowThreadExpandedMetric(
+                      savesMetricsDisplay,
+                      post.bookmarkCount,
+                    )) ? (
                     <View
                       style={[
                         a.flex_row,
