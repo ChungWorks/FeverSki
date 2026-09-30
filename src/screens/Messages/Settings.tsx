@@ -4,6 +4,7 @@ import {Trans, useLingui} from '@lingui/react/macro'
 import {type NativeStackScreenProps} from '@react-navigation/native-stack'
 
 import {type CommonNavigatorParams} from '#/lib/routes/types'
+import {useChatReactions} from '#/state/preferences/chat-reactions'
 import {useUpdateActorDeclaration} from '#/state/queries/messages/actor-declaration'
 import {
   type NotificationSettingsPreference,
@@ -19,6 +20,7 @@ import {AgeRestrictedScreen} from '#/components/ageAssurance/AgeRestrictedScreen
 import {useAgeAssuranceCopy} from '#/components/ageAssurance/useAgeAssuranceCopy'
 import * as Dialog from '#/components/Dialog'
 import {Divider} from '#/components/Divider'
+import {CustomizeReactionsDialog} from '#/components/dms/CustomizeReactionsDialog'
 import {resolveAllowGroupInvites} from '#/components/dms/util'
 import * as Toggle from '#/components/forms/Toggle'
 import {Bell_Stroke2_Corner0_Rounded as BellIcon} from '#/components/icons/Bell'
@@ -68,6 +70,8 @@ export function MessagesSettingsScreenInner({}: Props) {
   const chatDialogControl = Dialog.useDialogControl()
   const chatRequestDialogControl = Dialog.useDialogControl()
   const exportCarControl = Dialog.useDialogControl()
+  const reactionsControl = Dialog.useDialogControl()
+  const chatReactions = useChatReactions()
 
   const isGroupChatEnabled = !ax.features.enabled(ax.features.GroupChatsDisable)
   const groupInvitesLocked = aa.flags.groupChatDisabled
@@ -250,6 +254,26 @@ export function MessagesSettingsScreenInner({}: Props) {
               <Divider style={{marginVertical: 10}} />
             </>
           ) : null}
+          <View style={[a.px_xl]}>
+            <Pressable
+              testID="customizeChatReactions"
+              accessibilityRole="button"
+              accessibilityLabel={l`Customize reactions`}
+              accessibilityHint={l`Choose the default emoji reactions for your chats`}
+              style={[a.flex_row, a.align_center, a.justify_between, a.gap_sm]}
+              onPress={() => reactionsControl.open()}>
+              <View style={[a.flex_1, a.gap_sm]}>
+                <Text style={[a.text_md, a.font_semi_bold]}>
+                  <Trans>Customize reactions</Trans>
+                </Text>
+                <Text emoji style={[a.text_xl]}>
+                  {chatReactions.join('  ')}
+                </Text>
+              </View>
+              <ChevronRightIcon style={t.atoms.text} size="lg" />
+            </Pressable>
+          </View>
+          <Divider style={{marginVertical: 10}} />
           <View style={[a.px_xl, a.gap_lg]}>
             <Text style={[a.pb_xs, a.text_md, a.font_semi_bold, t.atoms.text]}>
               <Trans>Notifications</Trans>
@@ -348,6 +372,7 @@ export function MessagesSettingsScreenInner({}: Props) {
         chatRequestControl={chatRequestDialogControl}
       />
       <ExportCarDialog control={exportCarControl} />
+      <CustomizeReactionsDialog control={reactionsControl} />
     </Layout.Screen>
   )
 }

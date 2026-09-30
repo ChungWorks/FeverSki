@@ -85,6 +85,37 @@ describe('persisted schema helpers', () => {
     expect(normalizeData(parsed!).requireAltTextEnabled).toBe(true)
   })
 
+  it('uses the default chat reactions for existing installs', () => {
+    const parsed = tryParse(JSON.stringify(partialState))
+
+    expect(normalizeData(parsed!).chatReactions).toEqual(defaults.chatReactions)
+  })
+
+  it('preserves customized chat reactions across storage round trips', () => {
+    const chatReactions = ['🔥', '🥰', '😂', '🎉', '👍🏽']
+    const parsed = tryParse(JSON.stringify({...partialState, chatReactions}))
+    const raw = tryStringify(normalizeData(parsed!))
+
+    expect(tryParse(raw!)?.chatReactions).toEqual(chatReactions)
+  })
+
+  it.each([
+    ['❤️'],
+    ['❤️', '❤️', '😆', '👀', '😢'],
+    ['', '👍', '😆', '👀', '😢'],
+  ])(
+    'ignores invalid reaction settings without losing other preferences: %j',
+    (...chatReactions) => {
+      const parsed = tryParse(JSON.stringify({...partialState, chatReactions}))
+
+      expect(parsed).toBeDefined()
+      expect(parsed?.requireAltTextEnabled).toBe(true)
+      expect(normalizeData(parsed!).chatReactions).toEqual(
+        defaults.chatReactions,
+      )
+    },
+  )
+
   it('preserves external embed prefs when defaults object is empty', () => {
     const parsed = tryParse(JSON.stringify(partialState))
 

@@ -3,6 +3,7 @@ import {Pressable, View} from 'react-native'
 import {useLingui} from '@lingui/react/macro'
 import {DropdownMenu} from 'radix-ui'
 
+import {useChatReactions} from '#/state/preferences/chat-reactions'
 import {useEnableSquareButtons} from '#/state/preferences/enable-square-buttons'
 import {useSession} from '#/state/session'
 import {atoms as a, flatten, useTheme} from '#/alf'
@@ -45,6 +46,7 @@ function MenuInner({
   onEmojiSelect: (emoji: string) => void
 }) {
   const t = useTheme()
+  const chatReactions = useChatReactions()
   const {control} = Menu.useMenuContext()
   const {currentAccount} = useSession()
 
@@ -85,7 +87,7 @@ function MenuInner({
         }
       }}>
       <View style={[a.flex_row, a.gap_xs]}>
-        {['❤️', '👍', '😆', '👀', '😢'].map(emoji => {
+        {chatReactions.map(emoji => {
           const alreadyReacted = hasAlreadyReacted(
             message,
             currentAccount?.did,

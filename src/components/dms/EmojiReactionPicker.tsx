@@ -1,8 +1,8 @@
 import {useMemo, useState} from 'react'
 import {useWindowDimensions, View} from 'react-native'
-import {msg} from '@lingui/core/macro'
-import {useLingui} from '@lingui/react'
+import {useLingui} from '@lingui/react/macro'
 
+import {useChatReactions} from '#/state/preferences/chat-reactions'
 import {useEnableSquareButtons} from '#/state/preferences/enable-square-buttons'
 import {useSession} from '#/state/session'
 import {atoms as a, tokens, useTheme} from '#/alf'
@@ -26,9 +26,10 @@ export function EmojiReactionPicker({
   children?: TriggerProps['children']
   onEmojiSelect: (emoji: string) => void
 }) {
-  const {_} = useLingui()
+  const {t: l} = useLingui()
   const {currentAccount} = useSession()
   const t = useTheme()
+  const chatReactions = useChatReactions()
   const isFromSelf = message.sender?.did === currentAccount?.did
   const {measurement, close} = useContextMenuContext()
   const {align, xOffset} = useContextMenuMenuContext()
@@ -71,7 +72,7 @@ export function EmojiReactionPicker({
         t.atoms.border_contrast_low,
         a.shadow_md,
       ]}>
-      {['❤️', '👍', '😆', '👀', '😢'].map(emoji => {
+      {chatReactions.map(emoji => {
         const alreadyReacted = hasAlreadyReacted(
           message,
           currentAccount?.did,
@@ -80,7 +81,7 @@ export function EmojiReactionPicker({
         return (
           <ContextMenu.Item
             position={position}
-            label={_(msg`React with ${emoji}`)}
+            label={l`React with ${emoji}`}
             key={emoji}
             onPress={() => onEmojiSelect(emoji)}
             unstyled

@@ -7,6 +7,7 @@ import {Provider as AtprotoExplorerProvider} from './atproto-explorer'
 import {Provider as AutoCompactAccountSwitcherProvider} from './auto-compact-account-switcher'
 import {Provider as AutoLikeOnRepostProvider} from './auto-like-on-repost'
 import {Provider as AutoplayProvider} from './autoplay'
+import {Provider as ChatReactionsProvider} from './chat-reactions'
 import {Provider as CompactAccountSwitcherProvider} from './compact-account-switcher'
 import {Provider as CompactPostsProvider} from './compact-posts'
 import {Provider as ConfirmFollowProvider} from './confirm-follow'
@@ -168,6 +169,14 @@ export {
 } from './translation-service-preference'
 
 export function Provider({children}: PropsWithChildren<{}>) {
+  return (
+    <ChatReactionsProvider>
+      <PreferenceProviders>{children}</PreferenceProviders>
+    </ChatReactionsProvider>
+  )
+}
+
+function PreferenceProviders({children}: PropsWithChildren<{}>) {
   return (
     <SettingsSyncProvider>
       <LanguagesProvider>

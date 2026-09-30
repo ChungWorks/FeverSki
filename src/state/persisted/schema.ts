@@ -2,6 +2,7 @@ import {BSKY_LABELER_DID} from '@atproto/api'
 import {isDidString} from '@atproto/lex'
 import {z} from 'zod'
 
+import {DEFAULT_CHAT_REACTIONS} from '#/lib/chat-reactions'
 import {DEFAULT_ALT_TEXT_AI_MODEL} from '#/lib/constants'
 import {
   countsMetricsDisplaySchema,
@@ -337,6 +338,12 @@ const schema = z.object({
   thumbnailFormat: z.string().optional(),
   fullsizeFormat: z.string().optional(),
   downloadFormat: z.string().optional(),
+  chatReactions: z
+    .array(z.string().min(1))
+    .length(5)
+    .refine(reactions => new Set(reactions).size === reactions.length)
+    .optional()
+    .catch(undefined),
   loadAsPngs: z.boolean().optional(),
   imageCdnHost: z.string().optional(),
   imageCdnHostCustom: z.string().optional(),
@@ -533,6 +540,7 @@ export const defaults: Schema = {
   thumbnailFormat: 'webp',
   fullsizeFormat: 'webp',
   downloadFormat: 'original',
+  chatReactions: DEFAULT_CHAT_REACTIONS,
   loadAsPngs: true,
   plcDirectory: 'https://plc.directory',
   hideUnreplyablePosts: false,
