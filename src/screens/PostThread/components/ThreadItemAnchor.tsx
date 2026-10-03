@@ -548,6 +548,7 @@ const ThreadItemAnchorInner = memo(function ThreadItemAnchorInner({
                 />
                 {richText?.text ? (
                   <RichText
+                    enableEmojiDetails
                     enableTags
                     selectable
                     value={richText}
