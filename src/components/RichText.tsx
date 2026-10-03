@@ -4,13 +4,15 @@ import {RichText as RichTextAPI} from '@bsky/sdk/richtext'
 
 import {isRTLText} from '#/lib/strings/text-direction'
 import {toShortUrl} from '#/lib/strings/url-helpers'
-import {android, atoms as a, flatten, type TextStyleProp} from '#/alf'
-import {isOnlyEmoji} from '#/alf/typography'
+import {android, atoms as a, flatten, type TextStyleProp, useAlf} from '#/alf'
 import {InlineLinkText, type LinkProps} from '#/components/Link'
 import {ProfileHoverCard} from '#/components/ProfileHoverCard'
 import {RichTextTag} from '#/components/RichTextTag'
 import {Text, type TextProps} from '#/components/Typography'
 import {IS_NATIVE} from '#/env'
+import {InlineBluemoji} from '#/features/bluemoji/InlineBluemoji'
+import {isOnlyEmojiRichText} from '#/features/bluemoji/richText'
+import {getBluemojiFacet} from '#/features/bluemoji/util'
 import {app} from '#/lexicons'
 import * as bsky from '#/types/bsky'
 
@@ -74,6 +76,7 @@ export function RichText({
   suffixOffset = 0,
   disableMentionFacetValidation,
 }: RichTextProps) {
+  const {fonts} = useAlf()
   const richText = useMemo(() => {
     if (value instanceof RichTextAPI) {
       return value
@@ -85,8 +88,13 @@ export function RichText({
   }, [value])
 
   const {text, facets} = richText
+  const emojiOnly = isOnlyEmojiRichText(richText)
+  const fontSize =
+    (flatten(style).fontSize ?? a.text_sm.fontSize) *
+    (emojiOnly ? emojiMultiplier : 1)
   const plainStyles: StyleProp<TextStyle> = [
     style,
+    emojiOnly ? {fontSize} : null,
     IS_NATIVE && isRTLText(text) ? {textAlign: 'right'} : null,
   ]
   const suffixStyles =
@@ -96,32 +104,13 @@ export function RichText({
   const interactiveStyles = [plainStyles, interactiveStyle]
 
   if (!facets?.length) {
-    if (isOnlyEmoji(text)) {
-      const flattenedStyle = flatten(style)
-      const fontSize =
-        (flattenedStyle.fontSize ?? a.text_sm.fontSize) * emojiMultiplier
-      return (
-        <Text
-          emoji
-          selectable={selectable}
-          testID={testID}
-          style={[plainStyles, {fontSize}, suffixStyles]}
-          onLayout={onLayout}
-          onTextLayout={onTextLayout}
-          dataSet={WORD_WRAP}>
-          {text}
-          {suffix ? ' ' : null}
-          {suffix}
-        </Text>
-      )
-    }
     return (
       <Text
         emoji
         selectable={selectable}
         testID={testID}
         style={[plainStyles, suffixStyles]}
-        numberOfLines={numberOfLines}
+        numberOfLines={emojiOnly ? undefined : numberOfLines}
         onLayout={onLayout}
         onTextLayout={onTextLayout}
         dataSet={WORD_WRAP}>
@@ -139,6 +128,7 @@ export function RichText({
     const link = segment.link
     const mention = segment.mention
     const tag = segment.tag
+    const bluemoji = segment.facet?.features.map(getBluemojiFacet).find(Boolean)
 
     if (
       mention &&
@@ -196,6 +186,15 @@ export function RichText({
           authorHandle={authorHandle}
         />,
       )
+    } else if (bluemoji) {
+      els.push(
+        <InlineBluemoji
+          key={key}
+          claim={bluemoji}
+          fallbackText={segment.text}
+          size={fontSize * fonts.scaleMultiplier}
+        />,
+      )
     } else {
       els.push(segment.text)
     }
@@ -208,7 +207,7 @@ export function RichText({
       selectable={selectable}
       testID={testID}
       style={[plainStyles, suffixStyles]}
-      numberOfLines={numberOfLines}
+      numberOfLines={emojiOnly ? undefined : numberOfLines}
       onLayout={onLayout}
       onTextLayout={onTextLayout}
       dataSet={WORD_WRAP}>
