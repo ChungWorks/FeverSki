@@ -5,9 +5,9 @@ export const DEFAULT_CHAT_AUDIENCE = 'did:web:api.bsky.chat#bsky_chat'
 export const NATIVE_REDIRECT_URI = 'party.tenna:/auth/callback' // ios
 export const ANDROID_REDIRECT_URI = 'app.tennaparty:/auth/callback' // android
 
-/** Keep the prod grant and client identity so stored sessions can refresh. */
+/** Keep the production client identity and include private Spaces permissions. */
 export const OAUTH_SCOPE =
-  'atproto transition:generic transition:email transition:chat.bsky'
+  'atproto transition:generic transition:email transition:chat.bsky space:*?authority=*&action=read_self space:party.tenna.private.space?authority=self&skey=self&collection=party.tenna.private.post&action=read&action=create&action=update&action=delete&manage=create'
 
 export const OPTIONAL_OAUTH_SCOPES = {
   handle: 'identity:handle',

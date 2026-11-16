@@ -26,12 +26,14 @@ import {
   Text as AdmonitionText,
 } from '#/components/Admonition'
 import { Button, ButtonText } from '#/components/Button'
+import * as Dialog from '#/components/Dialog'
 import * as Toggle from '#/components/forms/Toggle'
 import * as Layout from '#/components/Layout'
 import { createStaticClick, InlineLinkText } from '#/components/Link'
 import * as Toast from '#/components/Toast'
 import { Text } from '#/components/Typography'
 import { device, useStorage } from '#/storage'
+import {PrivatePostAppealDialog} from './components/PrivatePostAppealDialog'
 import { DeltasPrivatePostsToggle } from './components/PrivatePostsToggle'
 
 export function DeltaPrivatePostSettingsScreen() {
@@ -51,6 +53,7 @@ export function DeltaPrivatePostSettingsScreen() {
   const [appViewDID] = usePrivatePostsAppViewDID()
   const appViewURL = usePrivatePostsAppViewURL()
   const [isResyncing, setIsResyncing] = useState(false)
+  const appealControl = Dialog.useDialogControl()
   const [fallbackEnabled, setFallbackEnabled] = useStorage(device, [
     'privatePostsFallbackEnabled',
   ])
@@ -205,6 +208,16 @@ export function DeltaPrivatePostSettingsScreen() {
                         )}
                       </View>
                     ) : null}
+                    <Button
+                      testID="appealPrivatePostBan"
+                      label={l`Appeal ban`}
+                      color="secondary"
+                      size="small"
+                      onPress={appealControl.open}>
+                      <ButtonText>
+                        <Trans>Appeal ban</Trans>
+                      </ButtonText>
+                    </Button>
                   </AdmonitionContent>
                 </AdmonitionRow>
               </AdmonitionOuter>
@@ -242,6 +255,7 @@ export function DeltaPrivatePostSettingsScreen() {
           )}
         </View>
       </Layout.Content>
+      <PrivatePostAppealDialog control={appealControl} />
     </Layout.Screen>
   )
 }

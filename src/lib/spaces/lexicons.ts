@@ -2,14 +2,17 @@ import {l} from '@atproto/lex'
 import  {type LexValue, type Validator} from '@atproto/lex-schema'
 
 const spaceView = l.object({
-  uri: l.string(),
+  space: l.string(),
+  repoRev: l.optional(l.string()),
+  data: l.optional(l.bytes()),
+  spaceRev: l.optional(l.string()),
 })
 
 export const listSpaces = l.query(
   'com.atproto.space.listSpaces',
   l.params({
-    type: l.optional(l.string()),
-    did: l.optional(l.string()),
+    spaceType: l.optional(l.string()),
+    spaceDid: l.optional(l.string()),
     limit: l.optional(l.integer({minimum: 1, maximum: 100})),
     cursor: l.optional(l.string()),
   }),
@@ -66,7 +69,7 @@ export const getLatestCommit = l.query(
   l.jsonPayload({
     commit: l.object({
       rev: l.string(),
-      hash: l.bytes(),
+      data: l.bytes(),
     }),
   }),
 )

@@ -1,10 +1,11 @@
 import {type AtpAgent as AtpAgentType} from '@atproto/api'
+import {P256Keypair} from '@atproto/crypto'
 import {xrpc} from '@atproto/lex'
 import {RichText} from '@bsky/sdk/richtext'
+import {fromString} from 'uint8arrays/from-string'
 
 import {computeCid} from '#/lib/api/computeCid'
 import {
-  createSpaceDpopProof,
   encodeBase64url,
   encryptPrivatePost,
   generateDpopKey,
@@ -179,51 +180,54 @@ export async function registerPrivatePostsAppView({
   )
   const dpopKey = await generateDpopKey()
   const credentialUrl = new URL(
-    '/xrpc/com.atproto.space.getSpaceCredential',
+    '/xrpc/com.atproto.space.authorizeSpaceSync',
     pdsUrl,
+  )
+  if (!dpopKey.privateJwk.d) {
+    throw new Error('Private posts credential key is missing')
+  }
+  const credentialKey = await P256Keypair.import(
+    fromString(dpopKey.privateJwk.d, 'base64url'),
   )
   const credentialResponse = await fetch(credentialUrl, {
     method: 'POST',
-    headers: {
-      'content-type': 'application/json',
-      authorization: `Bearer ${delegation.body.token}`,
-      DPoP: await createSpaceDpopProof({
-        method: 'POST',
-        url: credentialUrl,
-        accessToken: delegation.body.token,
-        key: dpopKey,
-        includeAth: false,
-      }),
-    },
-    body: JSON.stringify({space}),
+    headers: {'content-type': 'application/json'},
+    body: JSON.stringify({
+      space,
+      credentialKey: credentialKey.did(),
+      delegationToken: delegation.body.token,
+    }),
   })
   if (!credentialResponse.ok) {
+    const failure: unknown = await credentialResponse.json().catch(() => null)
+    const detail =
+      typeof failure === 'object' && failure !== null
+        ? [
+            'error' in failure && typeof failure.error === 'string'
+              ? failure.error
+              : undefined,
+            'message' in failure && typeof failure.message === 'string'
+              ? failure.message
+              : undefined,
+          ]
+            .filter(Boolean)
+            .join(': ')
+        : ''
     throw new Error(
-      `Private posts space credential failed (HTTP ${credentialResponse.status})`,
+      `Private posts space credential failed (HTTP ${credentialResponse.status})${detail ? `: ${detail}` : ''}`,
     )
   }
-  const {credential} = (await credentialResponse.json()) as {credential: string}
-
-  const notifyUrl = new URL('/xrpc/com.atproto.space.registerNotify', pdsUrl)
-  const notifyResponse = await fetch(notifyUrl, {
-    method: 'POST',
-    headers: {
-      'content-type': 'application/json',
-      authorization: `DPoP ${credential}`,
-      DPoP: await createSpaceDpopProof({
-        method: 'POST',
-        url: notifyUrl,
-        accessToken: credential,
-        key: dpopKey,
-      }),
-    },
-    body: JSON.stringify({space, service: appViewDID}),
-  })
-  if (!notifyResponse.ok) {
-    throw new Error(
-      `Private posts notification registration failed (HTTP ${notifyResponse.status})`,
-    )
+  const result: unknown = await credentialResponse.json()
+  if (
+    typeof result !== 'object' ||
+    result === null ||
+    !('credential' in result) ||
+    typeof result.credential !== 'string' ||
+    !result.credential
+  ) {
+    throw new Error('Private posts space credential response is invalid')
   }
+  const {credential} = result
 
   const appViewAuth = await getPrivatePostsServiceAuthToken({
     agent,
@@ -293,7 +297,8 @@ export async function forcePrivatePostsResync({
         space,
         repo: agent.assertDid,
         rev: latest.body.commit.rev,
-        hash: encodeBase64url(latest.body.commit.hash),
+        // Private Vessel's notifyWrite still names the commit data digest "hash".
+        hash: encodeBase64url(latest.body.commit.data),
       }),
     },
   )
@@ -323,7 +328,7 @@ export async function createPrivatePost({
   }
   const space = `at://${agent.assertDid}/space/party.tenna.private.space/self`
   const spaces = await xrpc(xrpcAgent, listSpaces, {
-    params: {type: 'party.tenna.private.space'},
+    params: {spaceType: 'party.tenna.private.space'},
   })
   const body = {
     space,
@@ -337,7 +342,7 @@ export async function createPrivatePost({
       ...(facets?.length ? {descriptionFacets: facets} : {}),
     },
   }
-  if (spaces.body.spaces.some(spaceView => spaceView.uri === space)) {
+  if (spaces.body.spaces.some(spaceView => spaceView.space === space)) {
     return (await xrpc(xrpcAgent, putPrivateRecord, {params: {}, body: body}))
       .body
   }

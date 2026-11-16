@@ -1043,7 +1043,11 @@ export function useAgent(): AtpAgent {
       return createPublicAgent()
     }
 
-    const agent = new LegacyAgent(null, bundle.session)
+    const agent = new LegacyAgent(null, {
+      did: bundle.pdsClient.agent.did,
+      fetchHandler: (path, init) =>
+        bundle.pdsClient.agent.fetchHandler(path as `/${string}`, init),
+    })
     return agent as unknown as AtpAgent
   }, [bundle, appViewUrl])
 }

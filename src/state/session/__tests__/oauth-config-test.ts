@@ -7,7 +7,7 @@ import {
 } from '../oauth-config'
 
 const prodScope =
-  'atproto transition:generic transition:email transition:chat.bsky'
+  'atproto transition:generic transition:email transition:chat.bsky space:*?authority=*&action=read_self space:party.tenna.private.space?authority=self&skey=self&collection=party.tenna.private.post&action=read&action=create&action=update&action=delete&manage=create'
 
 it.each([false, true])(
   'preserves prod client identity and scopes (native=%s)',
